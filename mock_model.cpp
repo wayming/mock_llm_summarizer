@@ -22,7 +22,7 @@ pair<string, bool> MockModel::summarize(const std::string& input, const int max_
     vector<int> idxs = getTwoIndexes(targets.size()-1, seed);
     
     // Simulate LLM response time
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
     stringstream ss;
     ss << "Users want " << targets[idxs[0]] << " and " << targets[idxs[1]] << ". " << "Current pipeline bottlenecks are " << bottlenecks[idxs[0]] << " and " << bottlenecks[idxs[1]] << ".";

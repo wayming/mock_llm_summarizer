@@ -4,11 +4,17 @@
 #include <vector>
 #include <cstring>
 #include <map>
+#include <thread>
+#include <mutex>
+#include <atomic>
+#include <memory>
+#include <queue>
+#include <chrono>
+#include <condition_variable>
 
 #include "model.hpp"
 #include "util.hpp"
 #include "strategies.hpp"
-#include <chrono>
 
 using namespace std;
 using namespace std::chrono;
@@ -24,30 +30,156 @@ void usage() {
     exit(1);
 }
 
+// class Task {
+// public:
+//     Task(string input, int samples, int max_chars, unsigned int seed) {
+//         this->input = input;
+//         this->samples = samples;
+//         this->max_chars = max_chars;
+//         this->seed = seed;
+//     }
+//     void doWork(unique_ptr<Model> model) {
+//         auto result = model->summarize(this->input, this->max_chars, this->seed + this->samples);
+//         {
+//             lock_guard<mutex> lock(process_mutex);
+//             responses.push_back(result);
+//             cout << "Response: " << result.first << endl;
+//         }
+//         task_done.fetch_add(1, std::memory_order_relaxed);
+//     }
+        
+    
+// private:
+//     string input;
+//     int samples;
+//     int max_chars;
+//     unsigned int seed;
+//     atomic<int> task_done;
+// };
+
+// class ThreadPool {
+// public:
+//     ThreadPool(int num_threads, shared_ptr<Model> model) : num_threads(num_threads) {
+//         this->stop_flag = false;
+//         this->responses_processed = 0;
+//         this->samples = 0;
+//         for (int i = 0; i < num_threads; i++) {
+//             threads.emplace_back(thread(&ThreadPool::worker, this, model->clone()));
+//         }
+//     }
+//     ~ThreadPool() {
+//     }
+
+//     void queue(string input, int samples, int max_chars, unsigned int seed) {
+//         unique_lock<mutex> lock(tasks_mutex);
+//         tasks.push(Task(input, samples, max_chars, seed));
+//     }
+
+//     void stop() {
+//         this->stop_flag = true;
+//     }
+
+//     void join() {
+//         for (auto& thread : threads) {
+//             thread.join();
+//         }
+//     }
+//     // Wait and get responses
+//     vector<pair<string, bool>> getResponses() {
+//         while (responses_processed < samples) {
+//             std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+//         }
+//         lock_guard<mutex> lock(responses_mutex);
+//         vector<pair<string, bool>> result = responses;
+//         responses.clear();
+//         responses_processed = 0;
+//         input.clear();
+//         samples = 0;
+//         max_chars = 0;
+//         seed = 0;
+//         return result;
+//     }
+// private:
+//     void worker(unique_ptr<Model> model) {
+//         while (!this->stop_flag) {
+//             int task_idx = task_assgined.fetch_add(1, std::memory_order_relaxed);
+//             if (task_idx >= samples) {
+//                 break;
+//             }
+//             auto result = model->summarize(this->input, this->max_chars, this->seed + this->samples);
+//             {
+//                 lock_guard<mutex> lock(process_mutex);
+//                 responses.push_back(result);
+//                 cout << "Response: " << result.first << endl;
+//             }
+//             task_done.fetch_add(1, std::memory_order_relaxed);
+//         }
+//     }
+//     int num_threads;
+//     vector<thread> threads;
+//     atomic<int> task_assgined;
+//     atomic<int> task_done;
+//     atomic<bool> stop_flag;
+
+//     mutex responses_mutex;
+//     vector<pair<string, bool>> responses;
+    
+//     mutex process_mutex;
+//     condition_variable process_cv;
+    
+//     int samples;
+//     unsigned int seed;
+//     int max_chars;
+//     string input;
+// };
+
 class Summarizer {
 public:
-    Summarizer(unique_ptr<Model> model, unique_ptr<FeedbackStrategy> strategy, int samples, unsigned int seed, int max_chars, int timeout_ms) {
+    Summarizer(unique_ptr<Model> model, unique_ptr<FeedbackStrategy> strategy, int samples, int max_chars, unsigned int seed) {
         this->model = move(model);
         this->strategy = move(strategy);
         this->samples = samples;
-        this->seed = seed;
         this->max_chars = max_chars;
-        this->timeout_ms = timeout_ms;
+        this->seed = seed;
     }
+
     void summarize(const std::string& input) {
         auto start = std::chrono::high_resolution_clock::now();
 
+        atomic<int> task_assigned = 0;
         vector<pair<string, bool>> llm_responses;
-        for (int i = 0; i < samples; i++) {
-            llm_responses.push_back(model->summarize(input, max_chars, seed + i));
+        mutex process_mutex;
+
+        // Worker thread
+        auto worker = [&, this](unique_ptr<Model> model) {
+            while (true) {
+                int task_idx = task_assigned.fetch_add(1, std::memory_order_relaxed);
+                if (task_idx >= this->samples) {
+                    break;
+                }
+                auto result = model->summarize(input, this->max_chars, this->seed + task_idx);
+                {
+                    lock_guard<mutex> lock(process_mutex);
+                    llm_responses.push_back(result);
+                }
+            }
+        };
+        vector<thread> threads;
+        for (int i = 0; i < this->samples; i++) {
+            threads.emplace_back(thread(worker, model->clone()));
+        }
+        for (auto& thread : threads) {
+            thread.join();
         }
 
+        // Summarize strategy
         vector<string> summaries;
         for (const auto& response : llm_responses) {
             summaries.push_back(response.first);
         }
         const SummarizerResults summary = strategy->summarize(summaries);
 
+        // Get final summary
         for (const auto& response : llm_responses) {
             if (response.first == summary.summary) {
                 is_truncated = response.second;
@@ -56,7 +188,7 @@ public:
         final_summary = summary.summary;
         unique_candidates = summary.unique_candidates;
         top_candidate_votes = summary.top_candidate_votes;
-        agreement_rate = (float)top_candidate_votes / (float)samples;
+        agreement_rate = (float)top_candidate_votes / (float)this->samples;
         auto end = std::chrono::high_resolution_clock::now();
         latency_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
     }
@@ -95,17 +227,18 @@ public:
 private:
     unique_ptr<Model> model;
     unique_ptr<FeedbackStrategy> strategy;
+
     int samples;
-    unsigned int seed;
     int max_chars;
-    int timeout_ms;
+    unsigned int seed;
     int latency_ms;
     bool is_truncated;
     float agreement_rate;
     string final_summary;
     int unique_candidates;
     int top_candidate_votes;
-    };
+};
+
 int main(int argc, char** argv) {
     string input_file;
     string strategy = "majority";
@@ -150,8 +283,14 @@ int main(int argc, char** argv) {
     }
     fs.close();
 
-    Summarizer summarizer(unique_ptr<Model>(new MockModel()), StrategyFactory::createStrategy(strategy), samples, seed, max_chars, timeout_ms);
+    Summarizer summarizer(
+        unique_ptr<Model>(new MockModel()),
+        StrategyFactory::createStrategy(strategy),
+        samples,
+        max_chars,
+        seed);
     summarizer.summarize(input);
     cout<<summarizer.resultsToJson()<<endl;
+
     return 0;
 }

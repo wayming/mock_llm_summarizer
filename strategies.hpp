@@ -29,7 +29,7 @@ public:
         for (const auto& pair : counts) {
             if (pair.second.size() > max_count) {
                 max_count = pair.second.size();
-                result = pair.first;
+                result = pair.second[0];
             }
         }
         return {result, counts.size(), max_count};
