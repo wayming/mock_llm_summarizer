@@ -3,20 +3,28 @@
 
 #include "util.hpp"
 
+
+struct SummarizerResults{
+    string summary;
+    size_t unique_candidates;
+    size_t top_candidate_votes;
+};
+
 class FeedbackStrategy {
 public:
-    virtual string summarize(const std::vector<string>& summaries) = 0;
+    virtual SummarizerResults summarize(const std::vector<string>& summaries) = 0;
+    virtual string getName() = 0;
 };
 
 
 class MajorityStrategy : public FeedbackStrategy {
 public:
-    string summarize(const std::vector<string>& summaries) override {
+    SummarizerResults summarize(const std::vector<string>& summaries) override {
         std::map<string, std::vector<string>> counts;
         for (const auto& summary : summaries) {
             counts[normalizer.normalize(summary)].push_back(summary);
         }
-        int max_count = 0;
+        size_t max_count = 0;
         string result;
         for (const auto& pair : counts) {
             if (pair.second.size() > max_count) {
@@ -24,7 +32,10 @@ public:
                 result = pair.first;
             }
         }
-        return counts[result][0]; // return the first summary
+        return {result, counts.size(), max_count};
+    }
+    string getName() override {
+        return "majority";
     }
 private:
     FeedbackNormalizer normalizer;
@@ -32,15 +43,21 @@ private:
 
 class SelfConsistencyStrategy : public FeedbackStrategy {
 public:
-    string summarize(const std::vector<string>& summaries) override {
-        return summaries[0];
+    SummarizerResults summarize(const std::vector<string>& summaries) override {
+        return {summaries[0], 1, 1};
+    }
+    string getName() override {
+        return "self_consistency";
     }
 };
 
 class SingleStrategy : public FeedbackStrategy {
 public:
-    string summarize(const std::vector<string>& summaries) override {
-        return summaries[0];
+    SummarizerResults summarize(const std::vector<string>& summaries) override {
+        return {summaries[0], 1, 1};
+    }
+    string getName() override {
+        return "single";
     }
 };
 

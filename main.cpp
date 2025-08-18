@@ -8,8 +8,10 @@
 #include "model.hpp"
 #include "util.hpp"
 #include "strategies.hpp"
+#include <chrono>
 
 using namespace std;
+using namespace std::chrono;
 
 void usage() {
     cout << "Usage: ./main " << endl;
@@ -32,12 +34,63 @@ public:
         this->max_chars = max_chars;
         this->timeout_ms = timeout_ms;
     }
-    string summarize(const std::string& input) {
-        vector<string> summaries;
+    void summarize(const std::string& input) {
+        auto start = std::chrono::high_resolution_clock::now();
+
+        vector<pair<string, bool>> llm_responses;
         for (int i = 0; i < samples; i++) {
-            summaries.push_back(model->summarize(input, max_chars, seed));
+            llm_responses.push_back(model->summarize(input, max_chars, seed + i));
         }
-        return strategy->summarize(summaries);
+
+        vector<string> summaries;
+        for (const auto& response : llm_responses) {
+            summaries.push_back(response.first);
+        }
+        const SummarizerResults summary = strategy->summarize(summaries);
+
+        for (const auto& response : llm_responses) {
+            if (response.first == summary.summary) {
+                is_truncated = response.second;
+            }
+        }
+        final_summary = summary.summary;
+        unique_candidates = summary.unique_candidates;
+        top_candidate_votes = summary.top_candidate_votes;
+        agreement_rate = (float)top_candidate_votes / (float)samples;
+        auto end = std::chrono::high_resolution_clock::now();
+        latency_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+    }
+    bool isTruncated() {
+        return is_truncated;
+    }
+    string getFinalSummary() {
+        return final_summary;
+    }
+    int getUniqueCandidates() {
+        return unique_candidates;
+    }
+    int getTopCandidateVotes() {
+        return top_candidate_votes;
+    }
+    float agreementRate() {
+        return agreement_rate;
+    }
+    string resultsToJson(){
+        std::stringstream ss;
+        ss << "{";
+        ss << "\"final_summary\": \"" << final_summary << "\"";
+        ss << ", \"strategy_used\": \"" << strategy->getName() << "\"";
+        ss << ", \"num_samples\": " << samples;
+        ss << ", \"agreement_rate\": " << agreement_rate;
+        ss << ", \"latency_ms\": " << latency_ms;
+        ss << ", \"diagnostics\": ";
+        ss << " {";
+        ss << "\"unique_candidates\": " << unique_candidates;
+        ss << ", \"top_candidate_votes\": " << top_candidate_votes;
+        ss << ", \"truncated\": " << is_truncated;
+        ss << "}";
+        ss << "}";
+        return ss.str();
     }
 private:
     unique_ptr<Model> model;
@@ -46,7 +99,13 @@ private:
     unsigned int seed;
     int max_chars;
     int timeout_ms;
-};
+    int latency_ms;
+    bool is_truncated;
+    float agreement_rate;
+    string final_summary;
+    int unique_candidates;
+    int top_candidate_votes;
+    };
 int main(int argc, char** argv) {
     string input_file;
     string strategy = "majority";
@@ -92,13 +151,7 @@ int main(int argc, char** argv) {
     fs.close();
 
     Summarizer summarizer(unique_ptr<Model>(new MockModel()), StrategyFactory::createStrategy(strategy), samples, seed, max_chars, timeout_ms);
-    time_t start = time(nullptr);
-    string summary = summarizer.summarize(input);
-    time_t end = time(nullptr);
-
-    map<string, string> fields;
-    fields["summary"] = summary;
-    fields["time"] = to_string(end - start);
-    cout << ToJson(fields) << endl;
+    summarizer.summarize(input);
+    cout<<summarizer.resultsToJson()<<endl;
     return 0;
 }

@@ -4,8 +4,8 @@
 #include <sstream>
 #include <random>
 #include <algorithm>
-
-string MockModel::summarize(const std::string& input, const int max_chars, const unsigned int seed) {
+#include <thread>
+pair<string, bool> MockModel::summarize(const std::string& input, const int max_chars, const unsigned int seed) {
     std::mt19937 gen(seed);
     std::vector<string> targets = {
         "faster deployments",
@@ -19,14 +19,18 @@ string MockModel::summarize(const std::string& input, const int max_chars, const
         "large images",
         "hardware limits"
     };
-    vector<int> idxs = getTwoIndexes(targets.size(), seed);
+    vector<int> idxs = getTwoIndexes(targets.size()-1, seed);
     
+    // Simulate LLM response time
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
     stringstream ss;
     ss << "Users want " << targets[idxs[0]] << " and " << targets[idxs[1]] << ". " << "Current pipeline bottlenecks are " << bottlenecks[idxs[0]] << " and " << bottlenecks[idxs[1]] << ".";
     if (ss.str().length() > max_chars) {
         ss.str().resize(max_chars);
+        return {ss.str(), true};
     }
-    return ss.str();
+    return {ss.str(), false};
 }
 
 vector<int> MockModel::getTwoIndexes(int max_idx, int seed) {
