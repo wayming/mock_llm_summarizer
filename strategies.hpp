@@ -1,3 +1,6 @@
+#if !defined(STRATEGIES_H)
+#define STRATEGIES_H
+
 #include "util.hpp"
 
 class FeedbackStrategy {
@@ -26,3 +29,33 @@ public:
 private:
     FeedbackNormalizer normalizer;
 };
+
+class SelfConsistencyStrategy : public FeedbackStrategy {
+public:
+    string summarize(const std::vector<string>& summaries) override {
+        return summaries[0];
+    }
+};
+
+class SingleStrategy : public FeedbackStrategy {
+public:
+    string summarize(const std::vector<string>& summaries) override {
+        return summaries[0];
+    }
+};
+
+class StrategyFactory {
+public:
+    static unique_ptr<FeedbackStrategy> createStrategy(const string& strategy) {
+        if (strategy == "single") {
+            return unique_ptr<FeedbackStrategy>(new SingleStrategy());
+        } else if (strategy == "majority") {
+            return unique_ptr<FeedbackStrategy>(new MajorityStrategy());
+        } else if (strategy == "self_consistency") {
+            return unique_ptr<FeedbackStrategy>(new SelfConsistencyStrategy());
+        } else {
+            throw std::runtime_error("Invalid strategy");
+        }
+    }
+};  
+#endif

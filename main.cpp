@@ -1,7 +1,13 @@
-#include "model.hpp"
-#include "mock_model.hpp"
 #include <fstream>
 #include <iostream>
+#include <memory>
+#include <vector>
+#include <cstring>
+#include <map>
+
+#include "model.hpp"
+#include "util.hpp"
+#include "strategies.hpp"
 
 using namespace std;
 
@@ -19,8 +25,8 @@ void usage() {
 class Summarizer {
 public:
     Summarizer(unique_ptr<Model> model, unique_ptr<FeedbackStrategy> strategy, int samples, unsigned int seed, int max_chars, int timeout_ms) {
-        this->model = model;
-        this->strategy = strategy;
+        this->model = move(model);
+        this->strategy = move(strategy);
         this->samples = samples;
         this->seed = seed;
         this->max_chars = max_chars;
@@ -31,11 +37,11 @@ public:
         for (int i = 0; i < samples; i++) {
             summaries.push_back(model->summarize(input, max_chars, seed));
         }
-        return strategy->summarize(summaries, max_chars, seed);
+        return strategy->summarize(summaries);
     }
 private:
-    Model* model;
-    FeedbackStrategy* strategy;
+    unique_ptr<Model> model;
+    unique_ptr<FeedbackStrategy> strategy;
     int samples;
     unsigned int seed;
     int max_chars;
@@ -43,7 +49,7 @@ private:
 };
 int main(int argc, char** argv) {
     string input_file;
-    string strategy = "single";
+    string strategy = "majority";
     int samples = 1;
     unsigned int seed = 0;
     int max_chars = 100;
@@ -64,25 +70,35 @@ int main(int argc, char** argv) {
         } else if (strcmp(argv[i], "--timeout-ms") == 0) {
             timeout_ms = atoi(argv[i + 1]);
         } else {
+            cerr << "Unknown option: " << argv[i] << endl;
             usage();
         }
+        i++;
     }
     
-    try {
-        input = readFile(input_file);
-    } catch (const std::exception& e) {
-        cout << "Error: " << e.what() << endl;
-        return 1;
+    if (input_file.empty()) {
+        cerr << "Missing input file" << endl;
+        usage();
     }
 
+    fstream fs(input_file, fstream::in);
+    if (!fs.is_open()) {
+        throw std::runtime_error("Failed to open file");
+    }
+    string line;
+    while (getline(fs, line)) {
+        input += line;
+    }
+    fs.close();
+
+    Summarizer summarizer(unique_ptr<Model>(new MockModel()), StrategyFactory::createStrategy(strategy), samples, seed, max_chars, timeout_ms);
     time_t start = time(nullptr);
-    Summarizer summarizer(unique_ptr<Model>(new MockModel()), unique_ptr<FeedbackStrategy>(new MajorityStrategy()), samples, seed, max_chars, timeout_ms);
     string summary = summarizer.summarize(input);
     time_t end = time(nullptr);
 
-    json result;
-    result["summary"] = summary;
-    result["time"] = end - start;
-    cout << result.dump() << endl;
+    map<string, string> fields;
+    fields["summary"] = summary;
+    fields["time"] = to_string(end - start);
+    cout << ToJson(fields) << endl;
     return 0;
 }
